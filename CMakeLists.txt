@@ -91,6 +91,12 @@ add_custom_command(TARGET NeonDrift POST_BUILD
     COMMENT "Copying assets to output directory"
 )
 
+# --- Optional Tools ---
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tools/balance_sim.cpp")
+    add_executable(balance_sim tools/balance_sim.cpp)
+    target_link_libraries(balance_sim PRIVATE neon_drift_core)
+endif()
+
 # --- Tests ---
 file(GLOB_RECURSE TEST_SRCS CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/*.cpp"
