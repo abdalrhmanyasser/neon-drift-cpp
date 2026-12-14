@@ -1,0 +1,8 @@
+build/
+out/
+.vs/
+*.exe
+*.pdb
+.neon_drift_save.json
+.cache/
+compile_commands.json
