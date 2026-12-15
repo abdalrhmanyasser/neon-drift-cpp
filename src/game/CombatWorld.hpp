@@ -137,7 +137,7 @@ public:
 
     int level = 1;
     int xp = 0;
-    int xp_next = 75;
+    int xp_next = 150;
     int overclock_stacks = 0;
     bool pending_upgrade = false;
     std::vector<UpgradeConfig> upgrade_choices;

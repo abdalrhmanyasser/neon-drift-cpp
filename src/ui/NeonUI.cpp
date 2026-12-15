@@ -1268,6 +1268,16 @@ void NeonUI::draw_gameover(gfx::RendererGL& r, const HudView& world, const SaveD
     draw_button(r, menu_btn, "HANGAR (ESC)", theme.dim, theme, menu_btn.contains(mouse_pos));
 }
 
+void NeonUI::draw_telemetry_overlay(gfx::RendererGL& r, std::string_view summary, const Theme& theme) const {
+    if (summary.empty()) return;
+    const Rect box{16.0f, 186.0f, 580.0f, 64.0f};
+    draw_panel(r, box, Color3{6, 8, 18}, kGoodEmerald, 215.0f, 1.0f, false);
+    font_.draw_text(r, "TELEMETRY [F3]", 11.0f, kGoodEmerald, Vec2{box.x + 10.0f, box.y + 8.0f},
+                    TextAnchor::TopLeft, 240.0f, false, false);
+    font_.draw_text(r, summary, 11.5f, theme.white, Vec2{box.x + 10.0f, box.y + 24.0f},
+                    TextAnchor::TopLeft, 245.0f, false, false);
+}
+
 UIAction NeonUI::handle_gameover_event(const SDL_Event& ev, Vec2 logical_mouse) {
     const Rect panel{W * 0.5f - 280.0f, 120.0f, 560.0f, 540.0f};
     const Rect retry_btn{panel.x + 56.0f, panel.bottom() - 88.0f, 210.0f, 50.0f};

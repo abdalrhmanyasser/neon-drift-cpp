@@ -4,6 +4,7 @@
 #include <SDL.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <vector>
@@ -12,7 +13,7 @@ namespace nd::gfx {
 
 namespace {
 
-constexpr size_t kMaxBatchVertices = 65536;
+constexpr size_t kMaxBatchVertices = 262144;
 
 constexpr const char* kBatchVertSrc = R"GLSL(
 #version 330 core
@@ -175,7 +176,9 @@ bool RendererGL::init(const RendererOptions& opts) {
     vsync_ = opts.vsync;
     set_quality(opts.quality);
 
-    vertices_.reserve(4096);
+    vertices_.reserve(8192);
+    glow_vertices_.reserve(4096);
+    vbo_vertex_offset_ = 0;
 
     if (!opts.init_gl) {
         initialized_ = true;
@@ -271,6 +274,8 @@ void RendererGL::shutdown() {
     }
 
     vertices_.clear();
+    glow_vertices_.clear();
+    vbo_vertex_offset_ = 0;
     initialized_ = false;
     gl_active_ = false;
 }
@@ -283,12 +288,13 @@ bool RendererGL::init_gl_resources() {
     if (!blur_shader_.compile(kQuadVertSrc, kBlurFragSrc)) return false;
     if (!composite_shader_.compile(kQuadVertSrc, kCompositeFragSrc)) return false;
 
-    // Dynamic 2D batch VAO/VBO
+    // Dynamic 2D batch VAO/VBO (ring-buffer streaming with GL_STREAM_DRAW)
     g.gen_vertex_arrays(1, &batch_vao_);
     g.gen_buffers(1, &batch_vbo_);
     g.bind_vertex_array(batch_vao_);
     g.bind_buffer(GL_ARRAY_BUFFER, batch_vbo_);
-    g.buffer_data(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(kMaxBatchVertices * sizeof(Vertex2D)), nullptr, GL_DYNAMIC_DRAW);
+    g.buffer_data(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(kMaxBatchVertices * sizeof(Vertex2D)), nullptr, GL_STREAM_DRAW);
+    vbo_vertex_offset_ = 0;
 
     g.enable_vertex_attrib_array(0);
     g.vertex_attrib_pointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(Vertex2D), reinterpret_cast<const void*>(offsetof(Vertex2D, x)));
@@ -439,6 +445,7 @@ void RendererGL::destroy_texture(GLuint tex_id) {
 void RendererGL::begin_frame(Color3 void_color) {
     cur_stats_ = {};
     vertices_.clear();
+    glow_vertices_.clear();
     cur_prim_ = PrimType::Triangles;
     cur_tex_ = white_tex_;
     cur_additive_ = false;
@@ -455,14 +462,15 @@ void RendererGL::begin_frame(Color3 void_color) {
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 }
 
-void RendererGL::flush() {
-    if (vertices_.empty()) return;
+void RendererGL::submit_vertices(const Vertex2D* data, size_t count, PrimType prim, GLuint tex_id, bool additive) {
+    if (count == 0) return;
 
+    const auto t0 = std::chrono::steady_clock::now();
     cur_stats_.draw_calls++;
-    cur_stats_.vertices_submitted += static_cast<uint32_t>(vertices_.size());
+    cur_stats_.flushes++;
+    cur_stats_.vertices_submitted += static_cast<uint32_t>(count);
 
     if (!gl_active_) {
-        vertices_.clear();
         return;
     }
 
@@ -482,9 +490,9 @@ void RendererGL::flush() {
     batch_shader_.set_int("uTex", 0);
 
     g.active_texture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, cur_tex_ != 0 ? cur_tex_ : white_tex_);
+    glBindTexture(GL_TEXTURE_2D, tex_id != 0 ? tex_id : white_tex_);
 
-    if (cur_additive_) {
+    if (additive) {
         glBlendFunc(GL_SRC_ALPHA, GL_ONE);
     } else {
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -493,27 +501,53 @@ void RendererGL::flush() {
     g.bind_vertex_array(batch_vao_);
     g.bind_buffer(GL_ARRAY_BUFFER, batch_vbo_);
 
-    const size_t total = vertices_.size();
+    const GLenum gl_mode = (prim == PrimType::Lines) ? GL_LINES : GL_TRIANGLES;
     size_t offset = 0;
-    while (offset < total) {
-        size_t chunk = std::min(total - offset, kMaxBatchVertices);
-        // Ensure even vertex count for GL_LINES or multiple of 3 for GL_TRIANGLES
-        if (cur_prim_ == PrimType::Triangles && chunk == kMaxBatchVertices) {
+    while (offset < count) {
+        size_t chunk = std::min(count - offset, kMaxBatchVertices);
+        if (prim == PrimType::Triangles && chunk == kMaxBatchVertices) {
             chunk -= chunk % 3;
-        } else if (cur_prim_ == PrimType::Lines && chunk == kMaxBatchVertices) {
+        } else if (prim == PrimType::Lines && chunk == kMaxBatchVertices) {
             chunk -= chunk % 2;
         }
-        g.buffer_sub_data(GL_ARRAY_BUFFER, 0, static_cast<GLsizeiptr>(chunk * sizeof(Vertex2D)), vertices_.data() + offset);
-        glDrawArrays(cur_prim_ == PrimType::Lines ? GL_LINES : GL_TRIANGLES, 0, static_cast<GLsizei>(chunk));
+
+        // Ring-buffer streaming: orphan VBO only when wrapping around the end
+        if (vbo_vertex_offset_ + chunk > kMaxBatchVertices) {
+            g.buffer_data(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(kMaxBatchVertices * sizeof(Vertex2D)), nullptr, GL_STREAM_DRAW);
+            vbo_vertex_offset_ = 0;
+        }
+
+        g.buffer_sub_data(
+            GL_ARRAY_BUFFER,
+            static_cast<GLintptr>(vbo_vertex_offset_ * sizeof(Vertex2D)),
+            static_cast<GLsizeiptr>(chunk * sizeof(Vertex2D)),
+            data + offset);
+        glDrawArrays(gl_mode, static_cast<GLint>(vbo_vertex_offset_), static_cast<GLsizei>(chunk));
+        vbo_vertex_offset_ += chunk;
         offset += chunk;
     }
 
     g.bind_vertex_array(0);
+    const auto t1 = std::chrono::steady_clock::now();
+    cur_stats_.flush_ms += std::chrono::duration<float, std::milli>(t1 - t0).count();
+}
+
+void RendererGL::flush() {
+    if (vertices_.empty()) return;
+    submit_vertices(vertices_.data(), vertices_.size(), cur_prim_, cur_tex_, cur_additive_);
     vertices_.clear();
+}
+
+void RendererGL::flush_glows() {
+    if (glow_vertices_.empty()) return;
+    flush();
+    submit_vertices(glow_vertices_.data(), glow_vertices_.size(), PrimType::Triangles, glow_tex_, true);
+    glow_vertices_.clear();
 }
 
 void RendererGL::end_frame() {
     flush();
+    flush_glows();
 
     if (!gl_active_) {
         last_stats_ = cur_stats_;
@@ -524,6 +558,7 @@ void RendererGL::end_frame() {
     glDisable(GL_BLEND);
 
     // 1. Multi-pass HDR Gaussian Bloom
+    const auto bloom_t0 = std::chrono::steady_clock::now();
     GLuint active_bloom_tex = bloom_tex_[0];
     int executed_passes = 0;
     if (bloom_enabled_ && bloom_passes_ > 0) {
@@ -567,9 +602,12 @@ void RendererGL::end_frame() {
         glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT);
     }
+    const auto bloom_t1 = std::chrono::steady_clock::now();
+    cur_stats_.bloom_ms = std::chrono::duration<float, std::milli>(bloom_t1 - bloom_t0).count();
     cur_stats_.bloom_passes = static_cast<uint32_t>(executed_passes);
 
     // 2. Post-Process Composite to Default Framebuffer with aspect-preserving letterboxing
+    const auto swap_t0 = std::chrono::steady_clock::now();
     int win_w = logical_w_;
     int win_h = logical_h_;
     window_size(win_w, win_h);
@@ -606,6 +644,8 @@ void RendererGL::end_frame() {
     g.active_texture(GL_TEXTURE0);
 
     SDL_GL_SwapWindow(window_);
+    const auto swap_t1 = std::chrono::steady_clock::now();
+    cur_stats_.swap_ms = std::chrono::duration<float, std::milli>(swap_t1 - swap_t0).count();
     last_stats_ = cur_stats_;
 }
 
@@ -636,14 +676,14 @@ void RendererGL::draw_point(Vec2 pos, Color3 col, float alpha, bool additive) {
 }
 
 void RendererGL::draw_line(Vec2 p1, Vec2 p2, Color3 col, float width, float alpha,
-                           bool additive, float hdr_scale) {
+                           bool additive, float hdr_scale, bool force_line) {
     if (alpha <= 0.5f) return;
     const float r = col.rf() * hdr_scale;
     const float g = col.gf() * hdr_scale;
     const float b = col.bf() * hdr_scale;
     const float a = std::clamp(u8_to_f(clamp_u8(alpha)), 0.0f, 1.0f);
 
-    if (width <= 1.25f) {
+    if (force_line) {
         ensure_batch(PrimType::Lines, white_tex_, additive);
         vertices_.push_back({p1.x, p1.y, 0.5f, 0.5f, r, g, b, a});
         vertices_.push_back({p2.x, p2.y, 0.5f, 0.5f, r, g, b, a});
@@ -655,7 +695,7 @@ void RendererGL::draw_line(Vec2 p1, Vec2 p2, Color3 col, float width, float alph
     const float len = std::sqrt(dx * dx + dy * dy);
     if (len < 1e-4f) return;
 
-    const float hw = width * 0.5f;
+    const float hw = std::max(1.0f, width) * 0.5f;
     const float nx = (-dy / len) * hw;
     const float ny = (dx / len) * hw;
 
@@ -719,18 +759,9 @@ void RendererGL::draw_circle(Vec2 pos, float radius, Color3 col, float width,
         fill_circle(pos, radius, col, alpha, additive, hdr_scale);
         return;
     }
-    if (radius <= 28.0f && width <= 2.5f && ring_tex_ != 0) {
-        const float r = col.rf() * hdr_scale;
-        const float g = col.gf() * hdr_scale;
-        const float b = col.bf() * hdr_scale;
-        const float a = std::clamp(u8_to_f(clamp_u8(alpha)), 0.0f, 1.0f);
-        ensure_batch(PrimType::Triangles, ring_tex_, additive);
-        push_quad(pos.x - radius, pos.y - radius, pos.x + radius, pos.y + radius,
-                  0.0f, 0.0f, 1.0f, 1.0f, r, g, b, a);
-        return;
-    }
 
-    const int segs = radius < 40.0f ? 20 : (radius < 110.0f ? 28 : 36);
+    // Always emit white_tex_ Triangles so circles never break active geometry batches
+    const int segs = radius < 16.0f ? 14 : (radius < 40.0f ? 20 : (radius < 110.0f ? 28 : 36));
     Vec2 ring_pts[36];
     for (int i = 0; i < segs; ++i) {
         const float ang = kTwoPi * static_cast<float>(i) / static_cast<float>(segs);
@@ -742,26 +773,15 @@ void RendererGL::draw_circle(Vec2 pos, float radius, Color3 col, float width,
 void RendererGL::fill_circle(Vec2 pos, float radius, Color3 col, float alpha,
                              bool additive, float hdr_scale) {
     if (radius <= 0.5f || alpha <= 0.5f) return;
-    const float r = col.rf() * hdr_scale;
-    const float g = col.gf() * hdr_scale;
-    const float b = col.bf() * hdr_scale;
-    const float a = std::clamp(u8_to_f(clamp_u8(alpha)), 0.0f, 1.0f);
 
-    if (disc_tex_ != 0) {
-        ensure_batch(PrimType::Triangles, disc_tex_, additive);
-        push_quad(pos.x - radius, pos.y - radius, pos.x + radius, pos.y + radius,
-                  0.0f, 0.0f, 1.0f, 1.0f, r, g, b, a);
-        return;
-    }
-
-    // Fallback (e.g. headless stub mode): 12-gon triangle fan
-    constexpr int kSegs = 12;
-    Vec2 pts[kSegs];
-    for (int i = 0; i < kSegs; ++i) {
-        const float ang = kTwoPi * static_cast<float>(i) / static_cast<float>(kSegs);
+    // Emit white_tex_ Triangles fan so filled circles batch seamlessly with all geometry
+    const int segs = radius < 6.0f ? 10 : (radius < 20.0f ? 14 : 20);
+    Vec2 pts[20];
+    for (int i = 0; i < segs; ++i) {
+        const float ang = kTwoPi * static_cast<float>(i) / static_cast<float>(segs);
         pts[i] = {pos.x + std::cos(ang) * radius, pos.y + std::sin(ang) * radius};
     }
-    fill_poly(pts, col, alpha, additive, hdr_scale);
+    fill_poly(std::span<const Vec2>(pts, static_cast<size_t>(segs)), col, alpha, additive, hdr_scale);
 }
 
 void RendererGL::draw_rect(Rect rect, Color3 col, float width, float alpha,
@@ -809,9 +829,17 @@ void RendererGL::blit_glow(Vec2 pos, Color3 col, float radius, float alpha) {
     const float b = col.bf();
     const float a = std::clamp(u8_to_f(clamp_u8(alpha)), 0.0f, 1.0f);
 
-    ensure_batch(PrimType::Triangles, glow_tex_ != 0 ? glow_tex_ : white_tex_, true);
-    push_quad(pos.x - radius, pos.y - radius, pos.x + radius, pos.y + radius,
-              0.0f, 0.0f, 1.0f, 1.0f, r, g, b, a);
+    // Queue into deferred glow_vertices_ so glows never break active white_tex_ geometry batches
+    const float x0 = pos.x - radius;
+    const float y0 = pos.y - radius;
+    const float x1 = pos.x + radius;
+    const float y1 = pos.y + radius;
+    glow_vertices_.push_back({x0, y0, 0.0f, 0.0f, r, g, b, a});
+    glow_vertices_.push_back({x1, y0, 1.0f, 0.0f, r, g, b, a});
+    glow_vertices_.push_back({x1, y1, 1.0f, 1.0f, r, g, b, a});
+    glow_vertices_.push_back({x0, y0, 0.0f, 0.0f, r, g, b, a});
+    glow_vertices_.push_back({x1, y1, 1.0f, 1.0f, r, g, b, a});
+    glow_vertices_.push_back({x0, y1, 0.0f, 1.0f, r, g, b, a});
 }
 
 void RendererGL::set_quality(std::string_view quality_id) {

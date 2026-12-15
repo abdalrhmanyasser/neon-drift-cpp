@@ -152,6 +152,7 @@ struct PlayerState {
     float invuln_t = 1.2f;
     float fire_cool = 0.0f;
     float missile_cool = 0.8f;
+    float seeker_bounce_cd = 0.0f;
     float thruster_t = 0.0f;
 
     int dash_charges = 2;
@@ -251,6 +252,7 @@ struct Bullet {
     float life = 2.6f;
     bool is_rail = false;
     bool is_storm = false;
+    bool bounced_once = false;
     int owner_id = 0;
     std::uint32_t uid = 0;
     std::array<std::uint32_t, kMaxTrackedHits> hit_ids{};

@@ -2,6 +2,7 @@
 #include "core/Config.hpp"
 #include "core/Math.hpp"
 #include "core/SaveData.hpp"
+#include "core/Telemetry.hpp"
 #include "game/CombatWorld.hpp"
 #include "game/SectorGauntlet.hpp"
 #include "gfx/RendererGL.hpp"
@@ -17,6 +18,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstring>
+#include <iostream>
 #include <memory>
 #include <random>
 #include <string>
@@ -183,14 +186,20 @@ nd::PlayerInput compute_ai_wingman_input(const nd::CombatWorld& world) {
 } // namespace
 
 int main(int argc, char* argv[]) {
-    (void)argc;
-    (void)argv;
+    bool telemetry_bench = false;
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--telemetry-bench") == 0) {
+            telemetry_bench = true;
+        }
+    }
 
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER | SDL_INIT_JOYSTICK) != 0) {
         return 1;
     }
 
     nd::SaveData save = nd::SaveData::load();
+    nd::Telemetry telemetry;
+    telemetry.init(nd::get_save_dir(), save.telemetry_log || telemetry_bench);
 
     nd::gfx::RendererGL renderer;
     nd::gfx::RendererOptions ropts;
@@ -199,10 +208,12 @@ int main(int argc, char* argv[]) {
     ropts.window_height = nd::kScreenH;
     ropts.logical_width = nd::kScreenW;
     ropts.logical_height = nd::kScreenH;
-    ropts.vsync = save.vsync;
+    ropts.vsync = telemetry_bench ? false : save.vsync;
+    ropts.hidden = telemetry_bench;
     ropts.quality = save.quality;
     ropts.init_gl = true;
     if (!renderer.init(ropts)) {
+        telemetry.shutdown();
         SDL_Quit();
         return 1;
     }
@@ -279,6 +290,23 @@ int main(int argc, char* argv[]) {
     };
 
     bool running = true;
+    bool show_telemetry_overlay = false;
+    int bench_frames_left = telemetry_bench ? 240 : -1;
+    if (telemetry_bench) {
+        start_run("endless", {"phantom"}, NetRole::Solo);
+        if (world) {
+            world->apply_upgrade("spread");
+            world->apply_upgrade("rapid");
+            world->apply_upgrade("pierce");
+            world->apply_upgrade("lightning");
+            world->apply_upgrade("ricochet");
+            world->apply_upgrade("homing");
+            for (int i = 0; i < 35; ++i) {
+                world->spawn_enemy(nd::EnemyKind::Drone);
+            }
+            world->spawn_boss(0, 5);
+        }
+    }
     float total_t = 0.0f;
     float shake = 0.0f;
     float hitstop = 0.0f;
@@ -294,10 +322,11 @@ int main(int argc, char* argv[]) {
         const auto frame_start = Clock::now();
         float dt = std::chrono::duration<float>(frame_start - prev_time).count();
         prev_time = frame_start;
-        dt = std::clamp(dt, 0.0001f, 0.05f);
+        dt = telemetry_bench ? (1.0f / 60.0f) : std::clamp(dt, 0.0001f, 0.05f);
         total_t += dt;
         fps_smooth = nd::lerp(fps_smooth, 1.0f / std::max(0.0001f, dt), 0.1f);
 
+        const auto t_ev0 = Clock::now();
         input.begin_frame();
         int win_w = nd::kScreenW, win_h = nd::kScreenH;
         renderer.window_size(win_w, win_h);
@@ -316,6 +345,10 @@ int main(int argc, char* argv[]) {
                 }
                 if (ev.key.keysym.sym == SDLK_F10) {
                     audio.toggle_mute();
+                    continue;
+                }
+                if (ev.key.keysym.sym == SDLK_F3) {
+                    show_telemetry_overlay = !show_telemetry_overlay;
                     continue;
                 }
             }
@@ -472,8 +505,15 @@ int main(int argc, char* argv[]) {
         }
 
         // Simulation update
+        const float events_ms = std::chrono::duration<float, std::milli>(Clock::now() - t_ev0).count();
+        const auto t_sim0 = Clock::now();
+        float sim_ms = 0.0f;
+        float vfx_update_ms = 0.0f;
+
         if (state == AppState::Menu || state == AppState::Lobby) {
+            const auto t_vfx0 = Clock::now();
             vfx.update(dt, {35.0f, -15.0f});
+            vfx_update_ms = std::chrono::duration<float, std::milli>(Clock::now() - t_vfx0).count();
         } else if (state == AppState::Play && world) {
             if (hitstop > 0.0f) {
                 hitstop = std::max(0.0f, hitstop - dt);
@@ -485,9 +525,21 @@ int main(int argc, char* argv[]) {
                 if (p2p_client->poll(dt, snap)) {
                     world->apply_snapshot(snap);
                 }
+                sim_ms = std::chrono::duration<float, std::milli>(Clock::now() - t_sim0).count();
+                const auto t_vfx0 = Clock::now();
                 vfx.update(dt, world->players.empty() ? nd::Vec2{} : world->players[0].vel);
+                vfx_update_ms = std::chrono::duration<float, std::milli>(Clock::now() - t_vfx0).count();
             } else {
-                auto p1_in = input.get_player_input(0, save.auto_fire, save.aim_assist);
+                nd::PlayerInput p1_in{};
+                if (telemetry_bench) {
+                    p1_in.move_vec = {std::cos(total_t * 2.0f), std::sin(total_t * 2.0f)};
+                    p1_in.aim_pos = {600.0f + 220.0f * std::cos(total_t * 3.0f),
+                                     400.0f + 160.0f * std::sin(total_t * 3.0f)};
+                    p1_in.has_aim_pos = true;
+                    p1_in.fire_held = true;
+                } else {
+                    p1_in = input.get_player_input(0, save.auto_fire, save.aim_assist);
+                }
                 if (net_role == NetRole::Solo) {
                     world->update(dt, p1_in);
                 } else {
@@ -514,15 +566,22 @@ int main(int argc, char* argv[]) {
                         p2p_host->send_snapshot(snap, dt, false);
                     }
                 }
+                sim_ms = std::chrono::duration<float, std::milli>(Clock::now() - t_sim0).count();
                 auto [add_shake, add_hit] = world->consume_feedback();
                 if (save.screen_shake) shake = std::min(16.0f, shake + add_shake);
                 hitstop = std::max(hitstop, add_hit);
+                const auto t_vfx0 = Clock::now();
                 vfx.update(dt * world->time_scale, world->players.empty() ? nd::Vec2{} : world->players[0].vel);
+                vfx_update_ms = std::chrono::duration<float, std::milli>(Clock::now() - t_vfx0).count();
                 audio.set_music_state(world->boss.has_value() ? nd::MusicState::Boss : nd::MusicState::Play);
 
                 if (world->pending_upgrade) {
-                    state = AppState::Upgrade;
-                } else if (world->game_over) {
+                    if (telemetry_bench && !world->upgrade_choices.empty()) {
+                        world->apply_upgrade(world->upgrade_choices[0].id);
+                    } else {
+                        state = AppState::Upgrade;
+                    }
+                } else if (world->game_over && !telemetry_bench) {
                     is_new_high = world->score > save.get_high_score(world->mode_id);
                     newly_unlocked = world->unlocked_achievements;
                     save.record_run(world->mode_id, world->score, world->wave, world->kills,
@@ -543,14 +602,19 @@ int main(int argc, char* argv[]) {
 
         // Render
         const auto& theme = nd::get_theme(save.selected_theme);
+        const auto t_bg0 = Clock::now();
         renderer.begin_frame(theme.void_col);
         vfx.draw_background(renderer, theme, sx, sy, total_t);
+        const float render_bg_ms = std::chrono::duration<float, std::milli>(Clock::now() - t_bg0).count();
 
+        float render_world_ms = 0.0f;
+        const auto t_ui0 = Clock::now();
         if (state == AppState::Menu) {
             ui.draw_menu(renderer, save, theme, logical_mouse);
         } else if (state == AppState::Lobby) {
             ui.draw_lobby(renderer, save, theme, discovered_rooms, logical_mouse);
         } else if (world) {
+            const auto t_w0 = Clock::now();
             world->draw(renderer, sx, sy);
             vfx.draw_world_fx(renderer, sx, sy);
             vfx.draw_foreground_fx(renderer, sx, sy, save.scanlines);
@@ -561,6 +625,8 @@ int main(int argc, char* argv[]) {
                 const auto& p1 = world->players[0];
                 vfx.draw_reticle(renderer, p1.aim_pos, p1.color, 14.0f, p1.aim_locking, p1.auto_fire, p1.is_gamepad);
             }
+            render_world_ms = std::chrono::duration<float, std::milli>(Clock::now() - t_w0).count();
+
             const auto hv = build_hud_view(*world);
             ui.draw_hud(renderer, hv, &save, theme, save.auto_fire, fps_smooth, gpu_ms_smooth, "OpenGL 3.3");
 
@@ -574,11 +640,44 @@ int main(int argc, char* argv[]) {
         else if (overlay == OverlayState::Armory) ui.draw_armory(renderer, save, theme, logical_mouse);
         else if (overlay == OverlayState::Codex) ui.draw_codex(renderer, theme, logical_mouse);
 
-        renderer.end_frame();
-        const float gpu_ms = std::chrono::duration<float, std::milli>(Clock::now() - frame_start).count();
-        gpu_ms_smooth = nd::lerp(gpu_ms_smooth, gpu_ms, 0.1f);
+        if (show_telemetry_overlay) {
+            ui.draw_telemetry_overlay(renderer, telemetry.latest_hud_summary(), theme);
+        }
+        const float render_ui_ms = std::chrono::duration<float, std::milli>(Clock::now() - t_ui0).count() - render_world_ms;
 
-        if (save.fps_cap > 0 && !save.vsync) {
+        renderer.end_frame();
+        const float frame_ms = std::chrono::duration<float, std::milli>(Clock::now() - frame_start).count();
+        gpu_ms_smooth = nd::lerp(gpu_ms_smooth, frame_ms, 0.1f);
+
+        const auto& rstats = renderer.last_frame_stats();
+        nd::FrameSample sample{};
+        sample.frame_ms = frame_ms;
+        sample.events_ms = events_ms;
+        sample.sim_ms = sim_ms;
+        sample.vfx_update_ms = vfx_update_ms;
+        sample.render_bg_ms = render_bg_ms;
+        sample.render_world_ms = render_world_ms;
+        sample.render_ui_ms = std::max(0.0f, render_ui_ms);
+        sample.gl_flush_ms = rstats.flush_ms;
+        sample.gl_bloom_ms = rstats.bloom_ms;
+        sample.gl_swap_ms = rstats.swap_ms;
+        sample.draw_calls = rstats.draw_calls;
+        sample.vertices = rstats.vertices_submitted;
+        if (world) {
+            sample.enemies = static_cast<uint32_t>(world->enemies.size());
+            sample.bullets = static_cast<uint32_t>(world->bullets.size() + world->enemy_bullets.size());
+            sample.missiles = static_cast<uint32_t>(world->missiles.size());
+            sample.wave = world->wave;
+            sample.level = world->level;
+        }
+        sample.fps = (frame_ms > 0.001f) ? (1000.0f / frame_ms) : fps_smooth;
+        telemetry.record_frame(sample);
+
+        if (telemetry_bench && --bench_frames_left <= 0) {
+            running = false;
+        }
+
+        if (!telemetry_bench && save.fps_cap > 0 && !save.vsync) {
             const auto target_dur = std::chrono::duration<double>(1.0 / static_cast<double>(save.fps_cap));
             while (Clock::now() - frame_start < target_dur) {
                 SDL_Delay(0);
@@ -586,8 +685,14 @@ int main(int argc, char* argv[]) {
         }
     }
 
+    if (telemetry_bench) {
+        telemetry.flush_summary();
+        std::cout << telemetry.build_summary_report() << std::endl;
+    }
+
     cleanup_net();
-    save.save();
+    telemetry.shutdown();
+    if (!telemetry_bench) save.save();
     ui.shutdown(&renderer);
     prompts.unload();
     audio.shutdown();

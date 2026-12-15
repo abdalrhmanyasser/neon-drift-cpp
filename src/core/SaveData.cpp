@@ -247,6 +247,7 @@ nlohmann::json SaveData::to_json() const {
         {"vsync", vsync},
         {"gpu_render", gpu_render},
         {"show_fps", show_fps},
+        {"telemetry_log", telemetry_log},
         {"prompt_style", prompt_style},
     };
 }
@@ -318,6 +319,7 @@ void SaveData::from_json(const nlohmann::json& j) {
     read_bool("vsync", vsync);
     read_bool("gpu_render", gpu_render);
     read_bool("show_fps", show_fps);
+    read_bool("telemetry_log", telemetry_log);
     read_str("prompt_style", prompt_style);
 }
 

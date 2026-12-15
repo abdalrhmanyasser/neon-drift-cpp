@@ -192,6 +192,7 @@ public:
     void draw_settings(gfx::RendererGL& r, const SaveData& save, const Theme& theme, Vec2 mouse_pos);
     void draw_gameover(gfx::RendererGL& r, const HudView& world, const SaveData& save, const Theme& theme,
                        bool is_new_high, const std::vector<std::string>& newly_unlocked, Vec2 mouse_pos);
+    void draw_telemetry_overlay(gfx::RendererGL& r, std::string_view summary, const Theme& theme) const;
 
     // ---------- Event Handling ----------
     UIAction handle_menu_event(const SDL_Event& ev, SaveData& save, Vec2 logical_mouse);

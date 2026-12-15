@@ -349,11 +349,9 @@ void FontAtlas::draw_text(
         draw_text_pass(renderer, text, scale, Color3{4, 4, 12}, {tl.x + 1.5f, tl.y + 1.5f},
                        alpha * 0.8f, false, 1.0f);
     }
-    if (glow) {
-        draw_text_pass(renderer, text, scale, glow_color, {tl.x - 1.0f, tl.y},
-                       alpha * 0.35f, true, 1.3f);
+    if (glow && px_size >= 18.0f) {
         draw_text_pass(renderer, text, scale, glow_color, {tl.x + 1.0f, tl.y},
-                       alpha * 0.35f, true, 1.3f);
+                       alpha * 0.40f, true, 1.3f);
     }
     draw_text_pass(renderer, text, scale, color, tl, alpha, false, 1.0f);
 }

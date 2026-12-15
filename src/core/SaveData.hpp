@@ -35,6 +35,7 @@ struct SaveData {
     bool vsync = false;
     bool gpu_render = true;
     bool show_fps = true;
+    bool telemetry_log = true;
     std::string prompt_style = "auto";
 
     SaveData();

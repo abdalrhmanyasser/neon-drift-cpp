@@ -36,13 +36,18 @@ struct PromptIcon {
 
 class PromptAtlas {
 public:
+    static constexpr int kAtlasWidth = 1024;
+    static constexpr int kAtlasHeight = 1024;
+    static constexpr int kPadding = 2;
+
     PromptAtlas() = default;
     ~PromptAtlas();
 
     PromptAtlas(const PromptAtlas&) = delete;
     PromptAtlas& operator=(const PromptAtlas&) = delete;
 
-    // Loads all 44 PNGs under prompts_dir (defaults to get_asset_path("prompts")).
+    // Loads all 44 PNGs under prompts_dir (defaults to get_asset_path("prompts"))
+    // and packs them into a single 1024x1024 RGBA OpenGL texture atlas.
     // Set create_gl_textures = false in headless unit tests without an OpenGL context.
     bool load_all(const std::filesystem::path& prompts_dir = {}, bool create_gl_textures = true);
     void unload();
@@ -52,6 +57,9 @@ public:
 
     int loaded_file_count() const noexcept { return static_cast<int>(files_.size()); }
     bool is_loaded() const noexcept { return !files_.empty(); }
+    GLuint atlas_texture_id() const noexcept { return atlas_texture_id_; }
+    int atlas_width() const noexcept { return kAtlasWidth; }
+    int atlas_height() const noexcept { return kAtlasHeight; }
 
     static std::optional<std::string_view> resolve_token_filename(
         std::string_view family,
@@ -61,6 +69,7 @@ public:
 private:
     // Keyed by "<family>/<filename>", e.g. "xbox/a.png"
     std::unordered_map<std::string, PromptIcon> files_;
+    GLuint atlas_texture_id_ = 0;
     bool has_gl_ = false;
 };
 

@@ -40,9 +40,14 @@ struct RendererOptions {
 
 struct RendererStats {
     uint32_t draw_calls = 0;
+    uint32_t flushes = 0;
     uint32_t vertices_submitted = 0;
     uint32_t bloom_passes = 0;
+    float flush_ms = 0.0f;
+    float bloom_ms = 0.0f;
+    float swap_ms = 0.0f;
 };
+using FrameStats = RendererStats;
 
 /// Hardware-accelerated OpenGL 3.3 Core 2D renderer with HDR offscreen scene FBO,
 /// multi-pass Gaussian bloom, post-process vignette/scanlines/chromatic aberration,
@@ -66,12 +71,13 @@ public:
     void begin_frame(Color3 void_color = {7, 9, 22});
     void end_frame();
     void flush();
+    void flush_glows();
 
     // ---------- Batched 2D Geometry ----------
     void draw_point(Vec2 pos, Color3 col, float alpha = 255.0f, bool additive = false);
 
     void draw_line(Vec2 p1, Vec2 p2, Color3 col, float width = 1.0f, float alpha = 255.0f,
-                   bool additive = false, float hdr_scale = 1.0f);
+                   bool additive = false, float hdr_scale = 1.0f, bool force_line = false);
 
     void draw_lines(std::span<const Vec2> pts, Color3 col, bool closed = false,
                     float width = 1.0f, float alpha = 255.0f, bool additive = false,
@@ -147,6 +153,7 @@ private:
     void create_procedural_textures();
 
     void ensure_batch(PrimType prim, GLuint tex_id, bool additive);
+    void submit_vertices(const Vertex2D* data, size_t count, PrimType prim, GLuint tex_id, bool additive);
     void push_quad(float x0, float y0, float x1, float y1,
                    float u0, float v0, float u1, float v1,
                    float r, float g, float b, float a);
@@ -197,6 +204,8 @@ private:
 
     // Batch state
     std::vector<Vertex2D> vertices_;
+    std::vector<Vertex2D> glow_vertices_;
+    size_t vbo_vertex_offset_ = 0;
     PrimType cur_prim_ = PrimType::Triangles;
     GLuint cur_tex_ = 0;
     bool cur_additive_ = false;

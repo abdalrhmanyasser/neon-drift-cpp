@@ -413,7 +413,8 @@ void CombatWorld::add_xp(int amount) {
 void CombatWorld::trigger_level_up() {
     xp -= xp_next;
     ++level;
-    xp_next = static_cast<int>(55.0 + static_cast<double>(level) * 22.0 + std::pow(static_cast<double>(level), 1.35) * 5.0);
+    xp_next = 105 + level * 46 + static_cast<int>(std::pow(static_cast<double>(level), 1.50) * 15.0);
+    xp = std::min(xp, xp_next - 1);
 
     std::vector<UpgradeConfig> available;
     const auto& all_upgs = upgrades();
@@ -968,6 +969,7 @@ void CombatWorld::update_player_state(PlayerState& p, float dt, const PlayerInpu
     if (p.dash_lock_t > 0.0f) p.dash_lock_t = std::max(0.0f, p.dash_lock_t - dt);
     if (p.emp_lock_t > 0.0f) p.emp_lock_t = std::max(0.0f, p.emp_lock_t - dt);
     if (p.invuln_t > 0.0f) p.invuln_t = std::max(0.0f, p.invuln_t - dt);
+    if (p.seeker_bounce_cd > 0.0f) p.seeker_bounce_cd = std::max(0.0f, p.seeker_bounce_cd - dt);
 
     for (float& pt : p.powerup_timers) {
         if (pt > 0.0f) pt = std::max(0.0f, pt - dt);
@@ -1436,13 +1438,27 @@ void CombatWorld::update_bullets(float dt) {
 
         if (bounced) {
             --b.bounces_left;
-            b.damage *= 1.25f;
+            b.life -= 0.25f;
+            if (b.life <= 0.0f) {
+                bullets[i] = bullets.back();
+                bullets.pop_back();
+                continue;
+            }
+            if (!b.bounced_once) {
+                b.bounced_once = true;
+                b.damage *= 1.15f;
+            } else {
+                b.damage *= 0.88f;
+            }
             b.clear_hits();
-            if (Enemy* tgt = nearest_enemy_within(b.pos, 340.0f)) {
+            if (Enemy* tgt = nearest_enemy_within(b.pos, 200.0f)) {
                 const float spd = b.vel.length();
                 if (spd > 1e-3f) {
-                    const Vec2 desired = safe_norm(tgt->pos - b.pos) * spd;
-                    b.vel = safe_norm(lerp(b.vel, desired, 0.35f)) * spd;
+                    const float cur_ang = angle_of(b.vel);
+                    const float des_ang = angle_of(tgt->pos - b.pos);
+                    constexpr float kMaxNudge = 8.0f * (kPi / 180.0f);
+                    const float delta = clamp(wrap_angle(des_ang - cur_ang), -kMaxNudge, kMaxNudge);
+                    b.vel = Vec2::from_angle(cur_ang + delta, spd);
                 }
             }
             sfx("ricochet", 0.40f, true);
@@ -1453,7 +1469,10 @@ void CombatWorld::update_bullets(float dt) {
             if (seeker_swarm && static_cast<int>(missiles.size()) < kMaxMissiles) {
                 PlayerState* owner = (b.owner_id >= 0 && b.owner_id < static_cast<int>(players.size()))
                     ? &players[static_cast<std::size_t>(b.owner_id)] : &players[0];
-                spawn_missile(0, 1, std::max(1, upgrade_stacks_[UpgHoming]), b.pos, false, owner);
+                if (owner->seeker_bounce_cd <= 0.0f) {
+                    owner->seeker_bounce_cd = 0.22f;
+                    spawn_missile(0, 1, std::max(1, upgrade_stacks_[UpgHoming]), b.pos, false, owner);
+                }
             }
         }
 
@@ -2626,7 +2645,7 @@ void CombatWorld::update_pickups(float dt) {
         const Vec2 dv = p.pos - x.pos;
         const float d2 = dv.length_sq();
         const float col_r = p.radius + 14.0f;
-        if (d2 <= col_r * col_r) {
+        if (!pending_upgrade && d2 <= col_r * col_r) {
             score += 5 * combo;
             p.score += 5 * combo;
             sfx("xp", 0.32f, true);
@@ -2664,7 +2683,7 @@ void CombatWorld::update_pickups(float dt) {
             pu.pos += safe_norm(dv) * (250.0f * dt);
         }
         const float col_r = p.radius + 16.0f;
-        if (d2 <= col_r * col_r) {
+        if (!pending_upgrade && d2 <= col_r * col_r) {
             apply_powerup(pu, p);
             powerups[i] = powerups.back();
             powerups.pop_back();

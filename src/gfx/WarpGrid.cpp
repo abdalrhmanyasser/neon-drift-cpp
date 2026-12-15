@@ -174,11 +174,11 @@ void WarpGrid::draw(RendererGL& renderer, const Theme& theme, float sx, float sy
         const float y1 = rest_y_[static_cast<size_t>(rows_ - 1) * cols_] + sy;
         for (int r = 0; r < rows_; ++r) {
             const float y = rest_y_[static_cast<size_t>(r) * cols_] + sy;
-            renderer.draw_line({x0, y}, {x1, y}, base_col, 1.0f);
+            renderer.draw_line({x0, y}, {x1, y}, base_col, 1.0f, 255.0f, false, 1.0f, true);
         }
         for (int c = 0; c < cols_; ++c) {
             const float x = rest_x_[c] + sx;
-            renderer.draw_line({x, y0}, {x, y1}, base_col, 1.0f);
+            renderer.draw_line({x, y0}, {x, y1}, base_col, 1.0f, 255.0f, false, 1.0f, true);
         }
         return;
     }
@@ -201,7 +201,7 @@ void WarpGrid::draw(RendererGL& renderer, const Theme& theme, float sx, float sy
             renderer.draw_line(
                 {rest_x_[i0] + dx_[i0] + sx, rest_y_[i0] + dy_[i0] + sy},
                 {rest_x_[i1] + dx_[i1] + sx, rest_y_[i1] + dy_[i1] + sy},
-                base_col, 1.0f);
+                base_col, 1.0f, 255.0f, false, 1.0f, true);
             continue;
         }
         for (int c = 0; c < cols_ - 1; ++c) {
@@ -212,7 +212,7 @@ void WarpGrid::draw(RendererGL& renderer, const Theme& theme, float sx, float sy
             renderer.draw_line(
                 {rest_x_[i0] + dx_[i0] + sx, rest_y_[i0] + dy_[i0] + sy},
                 {rest_x_[i1] + dx_[i1] + sx, rest_y_[i1] + dy_[i1] + sy},
-                col, 1.0f);
+                col, 1.0f, 255.0f, false, 1.0f, true);
         }
     }
 
@@ -228,7 +228,7 @@ void WarpGrid::draw(RendererGL& renderer, const Theme& theme, float sx, float sy
             renderer.draw_line(
                 {rest_x_[i0] + dx_[i0] + sx, rest_y_[i0] + dy_[i0] + sy},
                 {rest_x_[i1] + dx_[i1] + sx, rest_y_[i1] + dy_[i1] + sy},
-                base_col, 1.0f);
+                base_col, 1.0f, 255.0f, false, 1.0f, true);
             continue;
         }
         for (int r = 0; r < rows_ - 1; ++r) {
@@ -239,7 +239,7 @@ void WarpGrid::draw(RendererGL& renderer, const Theme& theme, float sx, float sy
             renderer.draw_line(
                 {rest_x_[i0] + dx_[i0] + sx, rest_y_[i0] + dy_[i0] + sy},
                 {rest_x_[i1] + dx_[i1] + sx, rest_y_[i1] + dy_[i1] + sy},
-                col, 1.0f);
+                col, 1.0f, 255.0f, false, 1.0f, true);
         }
     }
 }

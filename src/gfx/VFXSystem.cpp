@@ -658,6 +658,7 @@ void VFXSystem::update(float dt, Vec2 player_vel) {
 
 void VFXSystem::draw_background(RendererGL& renderer, const Theme& theme, float sx, float sy, float t) const {
     starfield_.draw(renderer, theme, sx, sy, t, nebula_enabled_);
+    renderer.flush_glows();
     grid_.draw(renderer, theme, sx, sy);
 }
 
@@ -766,6 +767,9 @@ void VFXSystem::draw_world_fx(RendererGL& renderer, float sx, float sy) const {
             }
         }
     }
+
+    // Flush all deferred world/entity/particle additive glows in 1 single draw call
+    renderer.flush_glows();
 }
 
 void VFXSystem::draw_text_centered(RendererGL& renderer, Vec2 pos, std::string_view msg,

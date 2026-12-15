@@ -53,6 +53,9 @@ using GLintptr = std::ptrdiff_t;
 #ifndef GL_DYNAMIC_DRAW
 #  define GL_DYNAMIC_DRAW 0x88E8
 #endif
+#ifndef GL_STREAM_DRAW
+#  define GL_STREAM_DRAW 0x88E0
+#endif
 #ifndef GL_FRAGMENT_SHADER
 #  define GL_FRAGMENT_SHADER 0x8B30
 #endif

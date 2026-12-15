@@ -4,6 +4,7 @@
 #include "core/Config.hpp"
 #include "core/Math.hpp"
 #include "core/SaveData.hpp"
+#include "core/Telemetry.hpp"
 #include "game/CombatWorld.hpp"
 #include "game/SectorGauntlet.hpp"
 #include "gfx/RendererGL.hpp"
@@ -564,4 +565,89 @@ TEST_CASE("SectorGauntlet puzzle sectors initialize and advance", "[game][gauntl
     }
     REQUIRE_FALSE(world.gauntlet->objective_text().empty());
     REQUIRE(world.gauntlet->puzzle_progress() >= 0.0f);
+}
+
+// ===========================================================================
+// 8. Telemetry, Playtest Balance & Single-Atlas PromptAtlas
+// ===========================================================================
+
+TEST_CASE("Telemetry logs CSV, perf summary, and spike culprits", "[core][telemetry]") {
+    TempDir tmp("neon_drift_test_telemetry");
+    nd::Telemetry tel;
+    REQUIRE(tel.init(tmp.path, true));
+
+    nd::FrameSample s1{};
+    s1.frame_ms = 4.2f;
+    s1.sim_ms = 0.05f;
+    s1.gl_flush_ms = 1.1f;
+    s1.draw_calls = 12;
+    s1.vertices = 2400;
+    s1.fps = 238.0f;
+    tel.record_frame(s1);
+
+    nd::FrameSample s2{};
+    s2.frame_ms = 22.5f; // > 16.67ms spike
+    s2.gl_bloom_ms = 14.0f;
+    s2.draw_calls = 18;
+    s2.vertices = 3200;
+    s2.fps = 44.4f;
+    tel.record_frame(s2);
+
+    tel.flush_summary();
+    REQUIRE(tel.total_frames() == 2);
+    REQUIRE(tel.spike_count() == 1);
+    REQUIRE_FALSE(tel.latest_hud_summary().empty());
+    REQUIRE_FALSE(tel.build_summary_report().empty());
+    tel.shutdown();
+
+    REQUIRE(std::filesystem::exists(tmp.path / "neon_drift_telemetry.csv"));
+    REQUIRE(std::filesystem::exists(tmp.path / "neon_drift_perf_summary.log"));
+}
+
+TEST_CASE("No double level-up on large XP burst and balanced ricochet scaling", "[game][balance]") {
+    nd::CombatWorld world("arcade", "interceptor", "cyber", nullptr, nullptr, nullptr, "high");
+    REQUIRE(world.xp_next >= 150);
+
+    // Large XP burst must trigger only 1 upgrade modal and cap overflow XP
+    world.add_xp(5000);
+    REQUIRE(world.pending_upgrade);
+    REQUIRE(world.xp < world.xp_next);
+    REQUIRE(world.apply_upgrade("ricochet"));
+    REQUIRE_FALSE(world.pending_upgrade);
+
+    // Ricochet bullet: +15% on first bounce, 0.88x on second bounce (never >1.15x base)
+    nd::Bullet b{};
+    b.pos = {1.0f, 400.0f};
+    b.vel = {-500.0f, 0.0f};
+    b.damage = 1.0f;
+    b.bounces_left = 3;
+    b.life = 1.2f;
+    world.bullets.push_back(b);
+    world.update(1.0f / 60.0f, {});
+    REQUIRE(world.bullets.size() == 1);
+    REQUIRE(world.bullets[0].bounced_once);
+    REQUIRE(world.bullets[0].damage <= 1.16f);
+    REQUIRE(world.bullets[0].life < 1.0f); // -0.25s lifetime penalty applied
+
+    // Second bounce reduces damage (0.88x)
+    world.bullets[0].pos = {static_cast<float>(nd::kScreenW) - 1.0f, 400.0f};
+    world.bullets[0].vel = {500.0f, 0.0f};
+    world.update(1.0f / 60.0f, {});
+    REQUIRE(world.bullets.size() == 1);
+    REQUIRE(world.bullets[0].damage < 1.05f);
+}
+
+TEST_CASE("PromptAtlas packs all 44 icons with valid single-atlas UVs", "[input][ui]") {
+    nd::PromptAtlas atlas;
+    REQUIRE(atlas.load_all({}, false));
+    REQUIRE(atlas.loaded_file_count() == 44);
+    auto a = atlas.get_icon("xbox", "a");
+    auto b = atlas.get_icon("playstation", "cross");
+    REQUIRE(a.has_value());
+    REQUIRE(b.has_value());
+    REQUIRE(a->uv_min.x >= 0.0f);
+    REQUIRE(a->uv_max.x <= 1.0f);
+    REQUIRE(a->uv_max.x > a->uv_min.x);
+    REQUIRE(a->uv_max.y > a->uv_min.y);
+    REQUIRE((a->uv_min.x != b->uv_min.x || a->uv_min.y != b->uv_min.y));
 }

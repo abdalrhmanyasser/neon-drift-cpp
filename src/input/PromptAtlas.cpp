@@ -9,7 +9,9 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cstring>
 #include <utility>
+#include <vector>
 
 namespace nd {
 
@@ -145,6 +147,15 @@ bool PromptAtlas::load_all(const std::filesystem::path& prompts_dir, bool create
     const std::filesystem::path root = prompts_dir.empty() ? get_asset_path("prompts") : prompts_dir;
     has_gl_ = create_gl_textures;
 
+    std::vector<uint8_t> atlas_pixels;
+    if (create_gl_textures) {
+        atlas_pixels.assign(static_cast<size_t>(kAtlasWidth) * kAtlasHeight * 4, 0);
+    }
+
+    int cursor_x = kPadding;
+    int cursor_y = kPadding;
+    int row_height = 0;
+
     bool all_ok = true;
     for (const auto& [fam, fname] : kAllFiles) {
         const std::filesystem::path full_path = root / fam / fname;
@@ -158,24 +169,42 @@ bool PromptAtlas::load_all(const std::filesystem::path& prompts_dir, bool create
             continue;
         }
 
+        if (cursor_x + w + kPadding > kAtlasWidth) {
+            cursor_x = kPadding;
+            cursor_y += row_height + kPadding;
+            row_height = 0;
+        }
+
+        if (cursor_y + h + kPadding > kAtlasHeight) {
+            stbi_image_free(pixels);
+            all_ok = false;
+            continue;
+        }
+
+        if (create_gl_textures) {
+            for (int row = 0; row < h; ++row) {
+                const size_t src_off = static_cast<size_t>(row) * static_cast<size_t>(w) * 4;
+                const size_t dst_off =
+                    (static_cast<size_t>(cursor_y + row) * static_cast<size_t>(kAtlasWidth) +
+                     static_cast<size_t>(cursor_x)) * 4;
+                std::memcpy(atlas_pixels.data() + dst_off, pixels + src_off, static_cast<size_t>(w) * 4);
+            }
+        }
+
         PromptIcon icon;
         icon.width = w;
         icon.height = h;
-        icon.uv_min = {0.0f, 0.0f};
-        icon.uv_max = {1.0f, 1.0f};
+        icon.uv_min = {
+            static_cast<float>(cursor_x) / static_cast<float>(kAtlasWidth),
+            static_cast<float>(cursor_y) / static_cast<float>(kAtlasHeight),
+        };
+        icon.uv_max = {
+            static_cast<float>(cursor_x + w) / static_cast<float>(kAtlasWidth),
+            static_cast<float>(cursor_y + h) / static_cast<float>(kAtlasHeight),
+        };
 
-        if (create_gl_textures) {
-            GLuint tex = 0;
-            glGenTextures(1, &tex);
-            glBindTexture(GL_TEXTURE_2D, tex);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-            glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
-            icon.texture_id = tex;
-        }
+        cursor_x += w + kPadding;
+        row_height = std::max(row_height, h);
 
         stbi_image_free(pixels);
 
@@ -187,21 +216,39 @@ bool PromptAtlas::load_all(const std::filesystem::path& prompts_dir, bool create
         files_.emplace(std::move(key), icon);
     }
 
-    if (create_gl_textures) {
+    if (create_gl_textures && !files_.empty()) {
+        glGenTextures(1, &atlas_texture_id_);
+        glBindTexture(GL_TEXTURE_2D, atlas_texture_id_);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        glTexImage2D(
+            GL_TEXTURE_2D,
+            0,
+            GL_RGBA8,
+            kAtlasWidth,
+            kAtlasHeight,
+            0,
+            GL_RGBA,
+            GL_UNSIGNED_BYTE,
+            atlas_pixels.data()
+        );
         glBindTexture(GL_TEXTURE_2D, 0);
+
+        for (auto& [key, icon] : files_) {
+            icon.texture_id = atlas_texture_id_;
+        }
     }
 
     return all_ok && files_.size() == kAllFiles.size();
 }
 
 void PromptAtlas::unload() {
-    if (has_gl_) {
-        for (auto& [key, icon] : files_) {
-            if (icon.texture_id != 0) {
-                glDeleteTextures(1, &icon.texture_id);
-                icon.texture_id = 0;
-            }
-        }
+    if (has_gl_ && atlas_texture_id_ != 0) {
+        glDeleteTextures(1, &atlas_texture_id_);
+        atlas_texture_id_ = 0;
     }
     files_.clear();
     has_gl_ = false;
