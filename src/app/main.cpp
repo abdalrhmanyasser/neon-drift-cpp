@@ -19,6 +19,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
 #include <iostream>
 #include <memory>
 #include <random>
@@ -145,6 +146,17 @@ nd::ui::HudView build_hud_view(const nd::CombatWorld& world) {
         hv.gauntlet_progress = world.gauntlet->puzzle_progress();
         hv.gauntlet_portal_active = world.gauntlet->portal_active();
     }
+    const auto cs = world.get_computed_stats();
+    hv.stat_speed = cs.speed;
+    hv.stat_fire_rate = cs.fire_rate;
+    hv.stat_damage = cs.damage;
+    hv.stat_pellets = cs.pellets;
+    hv.stat_pierce = cs.pierce;
+    hv.stat_ricochet = cs.ricochet;
+    hv.stat_dash_cd = cs.dash_cd;
+    hv.stat_magnet_radius = cs.magnet_radius;
+    hv.stat_emp_radius = cs.emp_radius;
+    hv.stat_shield_regen = cs.shield_regen_delay;
     return hv;
 }
 
@@ -187,9 +199,12 @@ nd::PlayerInput compute_ai_wingman_input(const nd::CombatWorld& world) {
 
 int main(int argc, char* argv[]) {
     bool telemetry_bench = false;
+    std::string capture_dir;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--telemetry-bench") == 0) {
             telemetry_bench = true;
+        } else if (std::strcmp(argv[i], "--capture-screens") == 0 && i + 1 < argc) {
+            capture_dir = argv[++i];
         }
     }
 
@@ -289,6 +304,10 @@ int main(int argc, char* argv[]) {
         save.save();
     };
 
+    if (!capture_dir.empty()) {
+        std::filesystem::create_directories(capture_dir);
+    }
+    int capture_step = 0;
     bool running = true;
     bool show_telemetry_overlay = false;
     int bench_frames_left = telemetry_bench ? 240 : -1;
@@ -601,6 +620,87 @@ int main(int argc, char* argv[]) {
         }
 
         // Render
+        if (!capture_dir.empty()) {
+            overlay = OverlayState::None;
+            if (capture_step == 0) {
+                state = AppState::Menu;
+                renderer.request_screenshot(capture_dir + "/01_menu.png");
+            } else if (capture_step == 1) {
+                state = AppState::Menu;
+                overlay = OverlayState::Armory;
+                renderer.request_screenshot(capture_dir + "/05_armory.png");
+            } else if (capture_step == 2) {
+                state = AppState::Menu;
+                overlay = OverlayState::Codex;
+                renderer.request_screenshot(capture_dir + "/06_codex.png");
+            } else if (capture_step == 3) {
+                state = AppState::Menu;
+                overlay = OverlayState::Settings;
+                renderer.request_screenshot(capture_dir + "/07_settings.png");
+            } else if (capture_step == 4) {
+                state = AppState::Lobby;
+                if (discovered_rooms.empty()) {
+                    discovered_rooms.push_back({"demo-1", "NEON-HOST-01", "192.168.1.42", 37021, "coop", "interceptor", 1, 2, 0.2f});
+                }
+                renderer.request_screenshot(capture_dir + "/08_lobby.png");
+            } else if (capture_step == 5) {
+                start_run("endless", {"phantom"}, NetRole::Solo);
+                if (world) {
+                    world->apply_upgrade("spread");
+                    world->apply_upgrade("rapid");
+                    world->apply_upgrade("pierce");
+                    world->apply_upgrade("ricochet");
+                    world->apply_upgrade("lightning");
+                    vfx.reset();
+                    for (int k = 0; k < 6; ++k) world->spawn_enemy(nd::EnemyKind::Drone);
+                    world->spawn_enemy(nd::EnemyKind::Sniper);
+                    for (int f = 0; f < 18; ++f) {
+                        nd::PlayerInput pin{};
+                        pin.move_vec = {0.7f, -0.3f};
+                        pin.aim_pos = {900.0f, 350.0f};
+                        pin.has_aim_pos = true;
+                        pin.fire_held = true;
+                        world->update(1.0f / 60.0f, pin);
+                        vfx.update(1.0f / 60.0f, world->players[0].vel);
+                    }
+                }
+                renderer.request_screenshot(capture_dir + "/02_play_hud.png");
+            } else if (capture_step == 6) {
+                if (world) {
+                    world->upgrade_choices.clear();
+                    for (const auto& def : nd::upgrades()) {
+                        if (def.id == "spread" || def.id == "lightning" || def.id == "shield") {
+                            world->upgrade_choices.push_back(def);
+                        }
+                    }
+                    if (world->upgrade_choices.empty()) {
+                        for (size_t i = 0; i < std::min<size_t>(3, nd::upgrades().size()); ++i) {
+                            world->upgrade_choices.push_back(nd::upgrades()[i]);
+                        }
+                    }
+                    world->pending_upgrade = true;
+                }
+                state = AppState::Upgrade;
+                renderer.request_screenshot(capture_dir + "/03_upgrade.png");
+            } else if (capture_step == 7) {
+                state = AppState::Build;
+                renderer.request_screenshot(capture_dir + "/04_build_tree.png");
+            } else if (capture_step == 8) {
+                state = AppState::Pause;
+                renderer.request_screenshot(capture_dir + "/09_pause.png");
+            } else if (capture_step == 9) {
+                if (world) {
+                    world->score = 14850;
+                    world->wave = 7;
+                    world->kills = 142;
+                    world->shards_earned = 64;
+                }
+                is_new_high = true;
+                newly_unlocked = {"first_blood"};
+                state = AppState::GameOver;
+                renderer.request_screenshot(capture_dir + "/10_gameover.png");
+            }
+        }
         const auto& theme = nd::get_theme(save.selected_theme);
         const auto t_bg0 = Clock::now();
         renderer.begin_frame(theme.void_col);
@@ -646,6 +746,12 @@ int main(int argc, char* argv[]) {
         const float render_ui_ms = std::chrono::duration<float, std::milli>(Clock::now() - t_ui0).count() - render_world_ms;
 
         renderer.end_frame();
+        if (!capture_dir.empty()) {
+            ++capture_step;
+            if (capture_step >= 10) {
+                running = false;
+            }
+        }
         const float frame_ms = std::chrono::duration<float, std::milli>(Clock::now() - frame_start).count();
         gpu_ms_smooth = nd::lerp(gpu_ms_smooth, frame_ms, 0.1f);
 

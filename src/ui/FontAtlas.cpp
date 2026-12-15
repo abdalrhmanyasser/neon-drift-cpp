@@ -32,6 +32,7 @@ std::vector<std::filesystem::path> candidate_font_paths(const std::string& custo
     list.emplace_back(nd::get_asset_path("fonts/consola.ttf"));
     list.emplace_back(nd::get_asset_path("fonts/mono.ttf"));
 #ifdef _WIN32
+    list.emplace_back("C:/Windows/Fonts/consolab.ttf");
     list.emplace_back("C:/Windows/Fonts/consola.ttf");
     list.emplace_back("C:/Windows/Fonts/lucon.ttf");
     list.emplace_back("C:/Windows/Fonts/arial.ttf");
@@ -39,6 +40,7 @@ std::vector<std::filesystem::path> candidate_font_paths(const std::string& custo
     list.emplace_back("/System/Library/Fonts/Menlo.ttc");
     list.emplace_back("/System/Library/Fonts/Monaco.ttf");
 #else
+    list.emplace_back("/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf");
     list.emplace_back("/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf");
     list.emplace_back("/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf");
 #endif
@@ -55,7 +57,7 @@ bool FontAtlas::init(gfx::RendererGL* renderer, float bake_px_height, const std:
     shutdown(renderer);
 
     bake_height_ = std::max(12.0f, bake_px_height);
-    atlas_w_ = 512;
+    atlas_w_ = 1024;
     atlas_h_ = 512;
     std::vector<uint8_t> rgba(static_cast<size_t>(atlas_w_) * atlas_h_ * 4, 0);
 

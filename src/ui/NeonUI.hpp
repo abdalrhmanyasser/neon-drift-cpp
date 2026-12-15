@@ -155,6 +155,18 @@ struct HudView {
     bool dying = false;
     float dying_t = 0.0f;
     bool victory = false;
+
+    // Live ship telemetry (from CombatWorld::get_computed_stats)
+    float stat_speed = 310.0f;
+    float stat_fire_rate = 10.0f;
+    float stat_damage = 1.0f;
+    int stat_pellets = 1;
+    int stat_pierce = 0;
+    int stat_ricochet = 0;
+    float stat_dash_cd = 1.1f;
+    int stat_magnet_radius = 125;
+    int stat_emp_radius = 440;
+    float stat_shield_regen = 6.5f;
 };
 
 /// Arcade neon UI renderer and input handler for NEON DRIFT (1200x800 logical).

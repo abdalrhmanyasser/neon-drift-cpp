@@ -70,6 +70,7 @@ public:
     // ---------- Frame Lifecycle ----------
     void begin_frame(Color3 void_color = {7, 9, 22});
     void end_frame();
+    void request_screenshot(std::string path) { pending_screenshot_path_ = std::move(path); }
     void flush();
     void flush_glows();
 
@@ -212,6 +213,7 @@ private:
 
     RendererStats cur_stats_{};
     RendererStats last_stats_{};
+    std::string pending_screenshot_path_;
 };
 
 }  // namespace nd::gfx

@@ -3,6 +3,9 @@
 
 #include <SDL.h>
 
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#include <stb_image_write.h>
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -642,6 +645,22 @@ void RendererGL::end_frame() {
     glDrawArrays(GL_TRIANGLES, 0, 6);
     g.bind_vertex_array(0);
     g.active_texture(GL_TEXTURE0);
+
+    if (!pending_screenshot_path_.empty() && win_w > 0 && win_h > 0) {
+        std::vector<uint8_t> rgba(static_cast<size_t>(win_w) * static_cast<size_t>(win_h) * 4);
+        glPixelStorei(GL_PACK_ALIGNMENT, 1);
+        glReadPixels(0, 0, win_w, win_h, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
+        std::vector<uint8_t> flipped(rgba.size());
+        const size_t stride = static_cast<size_t>(win_w) * 4;
+        for (int y = 0; y < win_h; ++y) {
+            std::memcpy(
+                flipped.data() + static_cast<size_t>(y) * stride,
+                rgba.data() + static_cast<size_t>(win_h - 1 - y) * stride,
+                stride);
+        }
+        stbi_write_png(pending_screenshot_path_.c_str(), win_w, win_h, 4, flipped.data(), static_cast<int>(stride));
+        pending_screenshot_path_.clear();
+    }
 
     SDL_GL_SwapWindow(window_);
     const auto swap_t1 = std::chrono::steady_clock::now();
